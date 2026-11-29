@@ -1,100 +1,67 @@
-<div align="center">
-
 # Terraform S3 Static Website Hosting
 
-**Infrastructure as Code for deploying static websites on AWS S3 with Terraform**
-
-![Terraform](https://img.shields.io/badge/Terraform-7B42BC?style=for-the-badge&logo=terraform&logoColor=white)
-![AWS](https://img.shields.io/badge/AWS_S3-FF9900?style=for-the-badge&logo=amazons3&logoColor=white)
-![HCL](https://img.shields.io/badge/HCL-5C4EE5?style=for-the-badge&logo=hashicorp&logoColor=white)
-![Jenkins](https://img.shields.io/badge/Jenkins-D24939?style=for-the-badge&logo=jenkins&logoColor=white)
-
-</div>
-
----
+Infrastructure-as-code that provisions an AWS S3 static-website bucket with Terraform, with a Jenkins pipeline that applies the config and uploads the site files.
 
 ## Overview
 
-This project automates the provisioning and deployment of a static website on **AWS S3** using **Terraform (HCL)**. It handles the full lifecycle: creating the S3 bucket, configuring public access and bucket policies, enabling static website hosting, and uploading site assets -- all through a single `terraform apply` command.
-
-A **Jenkinsfile** is included for CI/CD integration, enabling automated infrastructure deployments.
+`s3.tf` provisions the hosting infrastructure on AWS (region `eu-north-1`): an S3 bucket with a randomized name, public-access settings, a public-read bucket policy, and static-website configuration. The site files are not uploaded by Terraform — the included `Jenkinsfile` handles that with `aws s3 sync` after `terraform apply`.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph Developer["Developer Workstation"]
-        TF["Terraform CLI"]
-        HCL["s3.tf (HCL Config)"]
-    end
-
-    subgraph CI["CI/CD Pipeline"]
-        JK["Jenkinsfile"]
-    end
-
-    subgraph AWS["AWS Cloud"]
-        S3["S3 Bucket"]
-        BP["Bucket Policy\n(Public Read)"]
-        SWH["Static Website\nHosting"]
-        OBJ["Objects\nindex.html | styles.css"]
-    end
-
-    subgraph Users["End Users"]
-        BR["Browser"]
-    end
-
-    HCL --> TF
-    JK --> TF
-    TF -->|"terraform apply"| S3
-    TF --> BP
-    TF --> SWH
-    TF --> OBJ
-    S3 --> BR
+    HCL["s3.tf (HCL)"] --> TF["Terraform CLI"]
+    TF -->|terraform apply| S3["S3 bucket"]
+    TF --> POL["Public-read bucket policy"]
+    TF --> WEB["Static website hosting"]
+    JK["Jenkinsfile"] --> TF
+    JK -->|aws s3 sync| S3
+    S3 --> BR["Browser"]
 ```
 
-## Tech Stack
+## What Terraform provisions
 
-| Technology | Purpose |
-|------------|---------|
-| **Terraform** | Infrastructure as Code engine |
-| **HCL** | Declarative configuration language |
-| **AWS S3** | Static website hosting |
-| **Jenkins** | CI/CD pipeline automation |
-| **HTML/CSS** | Static website content |
+From `s3.tf`:
 
-## Project Structure
+1. **S3 bucket** — named `raj-<random_id>` using an 8-byte `random_id` for a unique name.
+2. **Public access block** — all four public-access restrictions disabled, so bucket policies and ACLs can grant public access.
+3. **Bucket policy** — allows public `s3:GetObject` on all objects (public read), applied after the public-access block.
+4. **Website configuration** — static-website hosting with `index.html` as the index document.
+5. **Output** — the bucket's `website_endpoint`.
+
+Terraform does not upload `index.html` or `styles.css`; the Jenkins pipeline does.
+
+## Tech stack
+
+Terraform (AWS + random providers), HCL, AWS S3, Jenkins, HTML/CSS.
+
+## Project structure
 
 ```
-terraform-s3-static-hosting/
-```` s3.tf            # Terraform config: S3 bucket, policy, hosting, uploads
-```` index.html       # Static website entry point
-```` styles.css       # Website styling
-```` Jenkinsfile      # CI/CD pipeline definition
-```` README.md
+s3.tf          Terraform config: bucket, public access, policy, website hosting
+index.html     Static site entry point
+styles.css     Site styling
+Jenkinsfile    CI/CD pipeline (terraform apply + s3 sync)
+README.md
 ```
 
-## Quick Start
+## Quick start
 
 ### Prerequisites
 
-- [Terraform](https://developer.hashicorp.com/terraform/install) installed
-- AWS CLI configured with valid credentials (`aws configure`)
-- IAM user with S3 permissions
+- [Terraform](https://developer.hashicorp.com/terraform/install)
+- AWS CLI configured with credentials (`aws configure`)
+- An IAM identity with permission to manage S3 buckets and policies
 
 ### Deploy
 
 ```bash
-# Initialize Terraform
 terraform init
-
-# Preview the infrastructure changes
 terraform plan
-
-# Deploy the static website
 terraform apply
-
-# Access your site at the output URL
 ```
+
+The `name` output holds the website endpoint. Upload the site files with `aws s3 sync . s3://<bucket> --exclude "*.tf" --exclude "Jenkinsfile" --exclude "*.md"`, or run the Jenkins pipeline.
 
 ### Teardown
 
@@ -102,22 +69,17 @@ terraform apply
 terraform destroy
 ```
 
-## What Terraform Provisions
-
-1. **S3 Bucket** -- Created with a unique name via random ID
-2. **Public Access** -- Bucket ACL and policy configured for public read
-3. **Static Hosting** -- Website hosting enabled with `index.html` as the entry point
-4. **Asset Upload** -- `index.html` and `styles.css` uploaded as S3 objects
-5. **Output** -- Website endpoint URL provided after deployment
-
 ## CI/CD
 
-The included **Jenkinsfile** automates the Terraform workflow:
+The `Jenkinsfile` defines a pipeline that checks out the repo, runs `terraform init / validate / apply -auto-approve`, then syncs the site files to the bucket and prints the endpoint.
 
-```
-Pipeline: Init --> Plan --> Apply --> Output URL
-```
+Before running it, update these in `Jenkinsfile` to match your setup:
 
----
+- the `git` checkout URL (currently points to a different repo),
+- the `withAWS` credential IDs (`'my key'`, `'aws-cred-rajesh'`),
+- the regions, if you are not deploying to `eu-north-1`.
 
-> **Note:** Ensure your AWS credentials are configured before running. The bucket name uses a random suffix to guarantee global uniqueness.
+## Notes
+
+- The bucket is intentionally public-read for static hosting. Do not store anything private in it.
+- The bucket name uses a random suffix for global uniqueness, so each `apply` in a fresh state creates a new bucket.
